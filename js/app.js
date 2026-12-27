@@ -61,12 +61,13 @@ function clientIdSheet() {
 
 async function home() {
   const file = h('input', { type: 'file', accept: '.pdf,.txt,.doc,.docx,.epub,.md,.markdown', hidden: true, onchange: () => file.files[0] && start(file.files[0]) });
+  let into = null; const extra = h('input', { type: 'file', accept: file.accept, hidden: true, onchange: () => extra.files[0] && into && addChapters(into, extra.files[0]) });
   const cv = h('canvas', { width: 1680, height: 840, role: 'img', 'aria-label': 'Ink sketch of two figures crossing swords in the rain' });
   const over = h('div.wrap.over'), shelf = h('div.shelf-box'), pick = () => file.click(), start = f => pictureChoice(() => process(f));
   const drop = h('div.drop', null, h('h2', null, 'Add a novel'), h('p.soft', null, 'PDF, EPUB, DOCX, DOC, TXT or Markdown, up to 50 MB. Add books you have the right to use. The book is kept on this device and, once you connect it, in your own Google Drive.'), h('button.btn', { onclick: pick }, 'Choose a file'));
   for (const t of ['dragover', 'dragenter']) drop.addEventListener(t, e => { e.preventDefault(); drop.classList.add('over-it'); });
   drop.addEventListener('dragleave', () => drop.classList.remove('over-it')); drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over-it'); if (e.dataTransfer.files[0]) start(e.dataTransfer.files[0]); });
-  app.append(bar(h('span.mark.grow', null, 'NovelScape'), installBtn(), syncButton(), h('button.label', { onclick: settings }, 'Settings')), h('main', null, h('section.hero', null, cv, over), h('div.wrap', null, shelf, h('div.sect', null, drop), file)));
+  app.append(bar(h('span.mark.grow', null, 'NovelScape'), installBtn(), syncButton(), h('button.label', { onclick: settings }, 'Settings')), h('main', null, h('section.hero', null, cv, over), h('div.wrap', null, shelf, h('div.sect', null, drop), file, extra)));
   Sketch.panel(cv, HEROES[0], i => HERO_CAST[i]);
   const paint = list => {
     const cur = list.slice().sort((a, b) => ((b.progress && b.progress.at) || b.created) - ((a.progress && a.progress.at) || a.created))[0];
@@ -74,7 +75,7 @@ async function home() {
       : [h('h1', null, 'Read it like you are watching it'), h('p.soft', null, 'Dialogue gets a face and a name. Fights become illustrated panels. The rest stays a novel.'), h('button.btn', { onclick: pick }, 'Add your first novel')]));
     shelf.replaceChildren(...(list.length ? [h('section.sect', null, h('h2', null, 'Library'), h('ul.shelf', null, list.map(n => h('li', null,
       h('button.open', { onclick: () => go('read', n.id) }, h('h2', null, n.title), h('p.soft', null, [n.author, n.chapters + (n.chapters === 1 ? ' chapter' : ' chapters'), n.characters + ' characters', n.panels ? n.panels + ' panels' : ''].filter(Boolean).join(', '))),
-      h('button.btn.ghost.small', { 'aria-label': 'Remove ' + n.title, onclick: () => confirmBox('Remove this novel?', n.title + ' is removed from this device.' + (sync.linked ? ' Its folder moves to your Google Drive bin, where you can restore it.' : ''), 'Remove', async () => { try { await Store.remove(n.id); local.del('pos.' + n.id); show('home'); } catch (e) { toast(e.message); } }) }, 'Remove'),
+      h('div.row', null, h('button.btn.ghost.small', { 'aria-label': 'Add chapters to ' + n.title, onclick: () => { into = n; extra.value = ''; extra.click(); } }, 'Add chapters'), h('button.btn.ghost.small', { 'aria-label': 'Remove ' + n.title, onclick: () => confirmBox('Remove this novel?', n.title + ' is removed from this device.' + (sync.linked ? ' Its folder moves to your Google Drive bin, where you can restore it.' : ''), 'Remove', async () => { try { await Store.remove(n.id); local.del('pos.' + n.id); show('home'); } catch (e) { toast(e.message); } }) }, 'Remove')),
       n.progress && h('i', { style: { width: n.progress.p * 100 + '%' } })))))] : []));
   };
   const load = async () => { try { paint(await Store.list()); } catch (e) { over.replaceChildren(h('h1', null, 'NovelScape'), h('p', { role: 'alert' }, e.message)); } };
@@ -87,19 +88,63 @@ function stage(title) {
   app.replaceChildren(bar(h('button.label', { onclick: () => go('home', null, true) }, 'Library')), h('main.wrap.proc', null, h('div', null, h('h1', null, title), h('p.soft', { style: { marginTop: '20px' } }, 'Keep this page open until the cast is drawn.')), h('ul.steps', { 'aria-live': 'polite' }, li), foot, strip)); scrollTo(0, 0);
   let at = 0; return { strip, foot, set(i, t) { for (; at < i; at++) { li[at].className = 'ok'; li[at].lastChild.textContent = 'Done'; } if (li[i]) { li[i].className = 'on'; li[i].lastChild.textContent = t || 'Working'; } }, fail(e, again) { li[at].className = 'bad'; li[at].lastChild.textContent = 'Stopped'; foot.replaceChildren(h('p', { role: 'alert', style: { marginBottom: '20px' } }, e.message), h('div.row', null, again && h('button.btn', { onclick: again }, 'Try again'), h('button.btn.ghost', { onclick: () => go('home', null, true) }, 'Back to library'))); } };
 }
+async function readFile(file, s, cast) {
+  const ext = ((/\.(\w+)$/.exec(file.name) || [])[1] || '').toLowerCase();
+  if (!/^(pdf|txt|docx?|epub|md|markdown)$/.test(ext)) throw new Error('NovelScape reads PDF, EPUB, DOCX, DOC, TXT and Markdown files.');
+  if (file.size > 50 * 1048576) throw new Error('This file is over the 50 MB limit.');
+  s.set(0, 'Working'); let t = await extractFile(file, ext, p => s.set(0, 'Page ' + Math.round(p * 100) + '%'));
+  if (!t) { s.set(0, 'Converting in Drive'); t = { text: await Store.convert(file) }; }
+  if (t.text.replace(/\s/g, '').length < 200) throw new Error('No readable text was found in this file.');
+  s.set(1); await new Promise(f => setTimeout(f, 40));
+  const novel = parseNovel_(t.text, { title: t.title, author: t.author, credits: t.credits, fileName: file.name, cast });
+  if (!novel.chapters.length) throw new Error('This file has no reading text after the front matter was removed.');
+  return { ext, novel };
+}
+/* More chapters for a book in the library. The reader's place, corrections and pictures stay with it. */
+async function addChapters(entry, file) {
+  try { history.pushState({ view: 'proc' }, ''); } catch { /* sandbox */ } leave(); leave = () => {};
+  const id = entry.id, s = stage(entry.title), here = () => s.foot.isConnected;
+  try {
+    if (Store.token()) await Store.sync();
+    const old = await Store.novel(id); if (!old) throw new Error('The text of this novel is not on this device or in Drive yet.');
+    const { ext, novel: more } = await readFile(file, s, old.characters);
+    let how = 'both', r = nsAddChapters_(old, more, how);
+    if (r.clash.length) {
+      how = await clashChoice(s, r.clash); if (!how) return;
+      r = nsAddChapters_(old, more, how);
+    }
+    if (!here()) return; // the reader left while the file was read
+    if (!r.added && !r.replaced) { toast('Nothing to add. These chapters are already in the book.'); return go('home', null, true); }
+    s.set(2); const st = await Store.state(id), cur = (await Store.list()).find(n => n.id === id); if (!cur) throw new Error('This novel is no longer in the library.');
+    const edits = fixEdits(st.edits), art = { p: {}, a: {}, ...st.art }, old_ = [], move = o => { const out = {}; for (const k in o) { const [c, b] = k.split('-'), n = r.map[c]; if (n >= 0) out[n + '-' + b] = o[k]; else if (o[k] && o[k].f) old_.push(o[k].f); } return out; };
+    edits.speakers = move(edits.speakers); edits.notes = move(edits.notes); art.a = move(art.a);
+    const mine = local.get('pos.' + id), last = mine && (!cur.progress || mine.at >= cur.progress.at) ? mine : cur.progress, pos = last && movePos(last, old, r);
+    await Store.grow(id, file, ext, r.novel, { edits, art }, pos); if (pos) local.set('pos.' + id, pos);
+    for (const f of old_) await Store.dropPicture(id, f);
+    s.set(4); await setBook(id, r.novel, await Store.state(id), (await Store.list()).find(n => n.id === id));
+    const say = (n, w) => n ? n + (n === 1 ? ' chapter ' : ' chapters ') + w : ''; if (!here()) return;
+    s.foot.replaceChildren(h('p', { role: 'status', style: { marginBottom: '20px' } }, [say(r.added, 'added'), say(r.replaced, 'replaced'), say(r.same + (how === 'old' ? r.clash.length : 0), 'already there')].filter(Boolean).join(', ') + '. The book now has ' + r.novel.chapters.length + ' chapters.'), h('div.row', null, h('button.btn', { onclick: () => go('read', id, true) }, pos ? 'Continue reading' : 'Start reading'), h('button.btn.ghost', { onclick: () => go('home', null, true) }, 'Library')));
+  } catch (e) { s.fail(e, () => addChapters(entry, file)); }
+}
+/** The same place in the longer book. */
+function movePos(pos, old, r) {
+  const N = r.novel.chapters, ci = Math.min(pos.c, old.chapters.length - 1), to = r.map[ci]; let c = to, b = pos.b;
+  if (to < 0) { const t = nsChapNo_(old.chapters[ci].title), i = N.findIndex(x => { const k = nsChapNo_(x.title); return t ? k && k.n === t.n : x.title === old.chapters[ci].title; }); c = Math.max(0, i); b = 0; }
+  const total = N.reduce((a, x) => a + x.chars, 0) || 1, size = x => x.x ? x.x.length : (x.s || []).reduce((a, q) => a + q[1].length, 0);
+  const before = N.slice(0, c).reduce((a, x) => a + x.chars, 0) + N[c].blocks.slice(0, b).reduce((a, x) => a + size(x), 0); return { c, b, p: before / total, at: Date.now() };
+}
+function clashChoice(s, titles) {
+  return new Promise(ok => {
+    const n = titles.length, some = titles.slice(0, 3).join(', ') + (n > 3 ? ' and ' + (n - 3) + ' more' : ''), pick = (v, t, kind) => h(kind || 'button.btn.ghost', { onclick: () => { s.foot.replaceChildren(); ok(v); } }, t);
+    s.foot.replaceChildren(h('p', { role: 'status', style: { marginBottom: '20px' } }, (n === 1 ? 'One chapter is' : n + ' chapters are') + ' already in this book with different text: ' + some + '. Which text should the book use? Replacing also removes your speaker corrections and panel pictures in ' + (n === 1 ? 'that chapter.' : 'those chapters.')),
+      h('div.row', null, pick('new', 'Use the new text', 'button.btn'), pick('old', 'Keep the old text'), pick('both', 'Keep both'), h('button.btn.ghost', { onclick: () => { ok(null); go('home', null, true); } }, 'Cancel')));
+  });
+}
 async function process(file) {
   try { history.pushState({ view: 'proc' }, ''); } catch { /* sandbox */ } leave(); leave = () => {};
   const s = stage(file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' '));
   try {
-    const ext = ((/\.(\w+)$/.exec(file.name) || [])[1] || '').toLowerCase();
-    if (!/^(pdf|txt|docx?|epub|md|markdown)$/.test(ext)) throw new Error('NovelScape reads PDF, EPUB, DOCX, DOC, TXT and Markdown files.');
-    if (file.size > 50 * 1048576) throw new Error('This file is over the 50 MB limit.');
-    s.set(0, 'Working'); let t = await extractFile(file, ext, p => s.set(0, 'Page ' + Math.round(p * 100) + '%'));
-    if (!t) { s.set(0, 'Converting in Drive'); t = { text: await Store.convert(file) }; }
-    if (t.text.replace(/\s/g, '').length < 200) throw new Error('No readable text was found in this file.');
-    s.set(1); await new Promise(f => setTimeout(f, 40));
-    const novel = parseNovel_(t.text, { title: t.title, author: t.author, credits: t.credits, fileName: file.name });
-    if (!novel.chapters.length) throw new Error('This file has no reading text after the front matter was removed.');
+    const { ext, novel } = await readFile(file, s);
     s.set(2); const e = await Store.add(file, ext, novel, file.name); s.set(3);
     await setBook(e.id, novel, await Store.state(e.id), e); await drawCast(s);
   } catch (e) { s.fail(e, () => process(file)); }

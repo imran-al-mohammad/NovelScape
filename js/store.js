@@ -98,9 +98,10 @@ const Store = (() => {
   }
 
   /* ---------- sync ---------- */
+  const COUNTS = ['nat', 'words', 'chapters', 'characters', 'panels', 'files']; // these change when chapters are added
   function mergeLib(a, b) { // newest of each wins; removals always win
     const out = emptyLib(), m = {}; out.gone = { ...a.gone, ...b.gone };
-    for (const n of [...a.novels, ...b.novels]) { if (out.gone[n.id]) continue; const o = m[n.id]; if (!o) { m[n.id] = { ...n }; continue; } if (n.progress && (!o.progress || n.progress.at > o.progress.at)) o.progress = n.progress; o.sat = Math.max(o.sat || 0, n.sat || 0); }
+    for (const n of [...a.novels, ...b.novels]) { if (out.gone[n.id]) continue; const o = m[n.id]; if (!o) { m[n.id] = { ...n }; continue; } if (n.progress && (!o.progress || n.progress.at > o.progress.at)) o.progress = n.progress; o.sat = Math.max(o.sat || 0, n.sat || 0); if ((n.nat || 0) > (o.nat || 0)) for (const k of COUNTS) o[k] = n[k]; }
     out.novels = Object.values(m).sort((x, y) => y.created - x.created); return out;
   }
   let busy = null, again = false, timer, problem = '';
@@ -132,7 +133,23 @@ const Store = (() => {
       const e = { id, title: m.title, author: m.author, format: ext, fileName, words: m.words, chapters: novel.chapters.length, characters: novel.characters.length, panels: novel.stats.panels, created: Date.now(), progress: null, sat: 0 };
       await write(id + '/novel.json', novel); await write(id + '/source.' + ext, new Blob([file], { type: file.type || 'application/octet-stream' })); await mutate(l => { l.novels.unshift(e); }); return e;
     },
-    novel: id => read(id + '/novel.json'),
+    async novel(id) { // chapters may have been added on another device
+      const e = (await library()).novels.find(n => n.id === id) || {}, path = id + '/novel.json', v = await kv.get('f:' + path);
+      if (v && (e.nat || 0) > (v.at || 0) && token()) { const b = await driveGet(path).catch(() => null), n = b && JSON.parse(await b.text()); if (n && (n.at || 0) > (v.at || 0)) { await kv.set('f:' + path, n); return n; } }
+      return v || read(path);
+    },
+    /** Saves a book that has been given more chapters, with everything that points into it, in one step. */
+    async grow(id, file, ext, novel, st, pos) {
+      const at = Date.now(), e = (await library()).novels.find(n => n.id === id), k = ((e && e.files) || 1) + 1, src = id + '/source-' + k + '.' + ext, s = JSON.parse(JSON.stringify({ ...st, at })); novel.at = at;
+      if (!e) throw new Error('This novel is no longer in the library.');
+      await locked(async () => {
+        const l = await library(), n = l.novels.find(x => x.id === id); if (!n) throw new Error('This novel is no longer in the library.');
+        Object.assign(n, { nat: at, sat: at, files: k, words: novel.meta.words, chapters: novel.chapters.length, characters: novel.characters.length, panels: novel.stats.panels }); if (pos) n.progress = pos;
+        const d = (await kv.get('dirty')) || {}, puts = { [id + '/novel.json']: novel, [id + '/state.json']: s, [src]: new Blob([file], { type: file.type || 'application/octet-stream' }), [LIB]: l };
+        for (const p in puts) d[p] = { what: 'put', n: Math.random() };
+        await tx('readwrite', o => { for (const p in puts) o.put(puts[p], 'f:' + p); return o.put(d, 'dirty'); });
+      }); later();
+    },
     async state(id) { // a newer copy from another device replaces ours
       const e = (await library()).novels.find(n => n.id === id) || {}; let s = await kv.get('f:' + id + '/state.json');
       if ((e.sat || 0) > ((s && s.at) || 0)) { if (token()) { const b = await driveGet(id + '/state.json').catch(() => null); if (b) { s = JSON.parse(await b.text()); await kv.set('f:' + id + '/state.json', s); } } }

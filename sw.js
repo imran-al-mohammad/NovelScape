@@ -1,7 +1,7 @@
 /* NovelScape service worker: keeps the app itself available offline.
    Books and pictures live in IndexedDB. Requests to other sites are never touched.
    Raise VERSION whenever you change a file. */
-const VERSION = 'novelscape-2.1.0';
+const VERSION = 'novelscape-2.2.0';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'css/style.css', 'vendor/fflate.js', 'vendor/pdf.min.js', 'vendor/pdf.worker.min.js', 'icons/icon-192.png',
   ...['config', 'parser', 'extract', 'sketch', 'art', 'store', 'app'].map(f => `js/${f}.js`),
   ...['saira-extra-condensed-latin-700-normal', 'montserrat-latin-400-normal', 'montserrat-latin-600-normal', 'montserrat-latin-400-italic'].map(f => `fonts/${f}.woff2`)];

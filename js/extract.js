@@ -58,6 +58,20 @@ function epub_(bytes) {
 
 var loadScript_ = function (src) { return new Promise(function (ok, no) { var s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = function () { s.remove(); no(new Error('Part of the app could not be loaded. Check your connection.')); }; document.head.append(s); }); };
 
+/* A line that ends in a hyphen is either one split word ("won-/der") or a compound ("self-/taught").
+   The rest of the book decides: a split word shows up whole elsewhere, a compound's halves are words of their own. */
+function words_(lines) {
+  var seen = Object.create(null);
+  lines.forEach(function (t) { (t.match(/\p{L}+(?:-\p{L}+)*(?!\p{L}*-$)/gu) || []).forEach(function (w) { seen[w.toLowerCase()] = 1; }); });
+  return seen;
+}
+function join_(para, next, words) {
+  var a = /(\p{L}+)-$/u.exec(para), b = /^\p{L}+/u.exec(next);
+  if (!a || !b || /^(?:and|or|to) /.test(next)) return para + ' ' + next; // no split, or "S- and A-Rank"
+  var x = a[1].toLowerCase(), y = b[0].toLowerCase(), split = /^\p{Ll}/u.test(b[0]) && !words[x + '-' + y] && (words[x + y] || !words[x] || !words[y]);
+  return (split ? para.slice(0, -1) : para) + next;
+}
+
 /* PDF text layer, rebuilt into paragraphs. Scans return null. */
 async function pdfText(file, tick) {
   if (!window.pdfjsLib) await loadScript_('vendor/pdf.min.js');
@@ -69,12 +83,13 @@ async function pdfText(file, tick) {
     pages.push(lines.map(l => ({ ...l, t: l.t.trim() })).filter(l => l.t)); if (n % 10 === 0) tick(n / doc.numPages);
   }
   if (pages.reduce((a, p) => a + p.reduce((b, l) => b + l.t.length, 0), 0) < doc.numPages * 80) return null;
+  const words = words_(pages.flat().map(l => l.t));
   const edge = {}, sig = t => t.replace(/\d+/g, '#').toLowerCase();
   for (const p of pages) for (const l of new Set([p[0], p[p.length - 1]])) if (l) edge[sig(l.t)] = (edge[sig(l.t)] || 0) + 1;
   const med = a => a.sort((x, y) => x - y)[a.length >> 1] || 0, all = pages.flat(), size = med(all.map(l => l.s)), out = []; let para = '', prev = null;
   for (const p of pages) {
     const L = p.filter((l, i) => !((i === 0 || i === p.length - 1) && (edge[sig(l.t)] > Math.max(3, pages.length * .15) || /^\W*\d+\W*$/.test(l.t)))), xs = L.map(l => Math.round(l.x)), often = xs.filter(x => xs.filter(y => Math.abs(y - x) < 2).length > 1), left = Math.min(...(often.length ? often : xs)), right = Math.max(0, ...L.map(l => l.end)), gap = med(L.slice(1).map((l, i) => L[i].y - l.y).filter(d => d > 0));
-    L.forEach((l, i) => { const up = i ? L[i - 1].y - l.y : 0, big = l.s > size * 1.18 && l.t.length < 90; const brk = big || (prev && prev.big) || (i && up > gap * 1.45) || (l.x > left + l.s * .8 && l.x < left + l.s * 5) || (prev && prev.end < prev.right - l.s * 4 && /[.!?”"’]$/.test(prev.t)); if (brk && para) { out.push(para); para = ''; } if (big && prev && prev.big && out.length && i && up < l.s * 1.5 && !/^(chapter|part|book|prologue|epilogue|contents)\b/i.test(l.t) && !/^(contents|by )/i.test(prev.t)) para = out.pop() + ' ' + l.t; else para = para ? (/[\p{Ll}]-$/u.test(para) ? para.slice(0, -1) + l.t : para + ' ' + l.t) : l.t; prev = { ...l, big, right }; });
+    L.forEach((l, i) => { const up = i ? L[i - 1].y - l.y : 0, big = l.s > size * 1.18 && l.t.length < 90; const brk = big || (prev && prev.big) || (i && up > gap * 1.45) || (l.x > left + l.s * .8 && l.x < left + l.s * 5) || (prev && prev.end < prev.right - l.s * 4 && /[.!?”"’]$/.test(prev.t)); if (brk && para) { out.push(para); para = ''; } if (big && prev && prev.big && out.length && i && up < l.s * 1.5 && !/^(chapter|part|book|prologue|epilogue|contents)\b/i.test(l.t) && !/^(contents|by )/i.test(prev.t)) para = out.pop() + ' ' + l.t; else para = para ? join_(para, l.t, words) : l.t; prev = { ...l, big, right }; });
   }
   if (para) out.push(para);
   const m = await doc.getMetadata().catch(() => ({ info: {} })), ti = (m.info.Title || '').trim();
@@ -90,4 +105,4 @@ async function extractFile(file, ext, tick) {
   if (ext === 'docx') { const r = docx_(b); if (!r) throw new Error('This Word file could not be read.'); return r; }
   return { text: decodeText_(b) };
 }
-if (typeof module !== 'undefined') module.exports = { docx_, epub_, decodeText_ };
+if (typeof module !== 'undefined') module.exports = { docx_, epub_, decodeText_, words_, join_ };

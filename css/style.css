@@ -63,6 +63,7 @@ a { color: var(--blue); }
 .drop.over-it { border-color: var(--blue); }
 .shelf { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--slate); }
 .shelf li { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: var(--s1) var(--s2); align-items: center; border-bottom: 1px solid var(--slate); padding: var(--s2) 0; position: relative; }
+@media (max-width: 560px) { .shelf li { grid-template-columns: minmax(0,1fr); } }
 .shelf .open { display: block; width: 100%; }
 .shelf .open:hover h2 { color: var(--blue); }
 .shelf h2 { font-size: clamp(28px, 4.4vw, 44px); }

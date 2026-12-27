@@ -149,7 +149,7 @@ function nsBlocks_(text) {
   return out;
 }
 
-var NS_NUM = '(?:\\d{1,3}|[ivxlcdm]{1,8}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[- ](?:one|two|three|four|five|six|seven|eight|nine))?|(?:the )?(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last))';
+var NS_NUM = '(?:\\d{1,4}|[ivxlcdm]{1,8}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[- ](?:one|two|three|four|five|six|seven|eight|nine))?|(?:the )?(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last))';
 var NS_RE_CHAP = new RegExp('^(?:chapter|chap\\.?|stave|canto|letter|episode)\\s+' + NS_NUM + '\\b[\\s.:—–\\-]*(.*)$', 'i');
 var NS_RE_PART = new RegExp('^(?:part|book|volume|act)\\s+' + NS_NUM + '\\b[\\s.:—–\\-]*(.*)$', 'i');
 var NS_RE_NAMED = /^(prologue|epilogue|preface|foreword|introduction|afterword|interlude|postscript|coda)\b[\s.:—–-]*(.{0,60})$/i;
@@ -187,6 +187,11 @@ function nsStructure_(text, hints) {
     if (tail) nsBlocks_(tail).forEach(function (b) { credits.license.push(b.x.replace(/^\*{3}\s*|\s*\*{3}$/g, '')); });
     text = text.slice(g1.index + g1[0].length, g2 ? g2.index : text.length);
   }
+
+  // "The Book's Name Chapter 342" on every chapter: keep the part that is a heading.
+  var pre = {}, preRe = /^((?:[\p{Lu}\d][^\s.!?“”"]*|of|the|and|in|a|an|to|for|with|on)(?:[ \t]+(?:[\p{Lu}\d][^\s.!?“”"]*|of|the|and|in|a|an|to|for|with|on)){0,9})[ \t]+(Chapter[ \t]+\d{1,4}\b.{0,60})$/u;
+  text.split('\n').forEach(function (l) { var m = preRe.exec(l.trim()); if (m && !/^chapter/i.test(m[1])) pre[m[1]] = (pre[m[1]] || 0) + 1; });
+  text = text.replace(/^.*Chapter[ \t]+\d.*$/gm, function (l) { var m = preRe.exec(l.trim()); return m && pre[m[1]] > 2 ? '\n' + m[2] + '\n' : l; });
 
   var bl = nsBlocks_(text), items = [];
   var brk = bl[0] && /^\[(.{2,90}?) by ([\p{Lu}][^\]]{2,50}?)(?:,?\s+\d{4})?\]$/u.exec(bl[0].x);
@@ -256,7 +261,7 @@ function nsStructure_(text, hints) {
     if (h) {
       var nxt = body[i + 1];
       var sub = '';
-      if (h.bare && nxt && !nxt.h && nxt.x.length < 70 && (!/[.!?,;:”"’]$/.test(nxt.x) || (/^[^.!?]+\.$/.test(nxt.x) && nxt.x.split(' ').every(function (w) { return w.length < 4 || /^[^\p{L}]*\p{Lu}/u.test(w); }) && (body[i + 2] || { x: '' }).x.length > 90)) && !/^[“"‘—*]/.test(nxt.x) && body[i + 2] && !nsBreak_(nxt.x)) { sub = nxt.x; i++; }
+      if (h.bare && nxt && !nxt.h && nxt.x.length < 70 && (!/[.!?,;:…”"’'\]]$/.test(nxt.x) || (/^[^.!?]+\.$/.test(nxt.x) && nxt.x.split(' ').every(function (w) { return w.length < 4 || /^[^\p{L}]*\p{Lu}/u.test(w); }) && (body[i + 2] || { x: '' }).x.length > 90)) && !/^[“"‘'\[—*]/.test(nxt.x) && body[i + 2] && !nsBreak_(nxt.x)) { sub = nxt.x; i++; }
       else if (h.bare && nxt && nxt.h && nxt.h.k === 'm') { sub = nxt.h.x; i++; }
       var title = h.x.replace(pageNo, '').replace(/[\s.:—–-]+$/, '');
       if (h.k === 'n') title = /^\d+$|^[IVXLC]+$/.test(title) ? 'Chapter ' + title : title;
@@ -360,7 +365,7 @@ function nsSegments_(p, style, cont) {
 
 /* ---------- cast ---------- */
 
-function nsCast_(paras) {
+function nsCast_(paras, known) {
   var C = {}, lower = {}, narr = paras.map(function (p) { return p.segs.filter(function (s) { return !s.q; }).map(function (s) { return s.x; }).join(' ¦ '); });
   var W = "\\p{Lu}[\\p{L}]*(?:['’\\-]\\p{Lu}?\\p{L}+)*";
   var nameRe = new RegExp('(?:\\b(?:' + NS_TITLES + ')\\b\\.?\\s+)?' + W + '(?:\\s+(?:(?:de|du|del|della|di|da|van|von|der|la|le|al|bin)\\s+){0,2}' + W + '){0,2}', 'gu');
@@ -406,6 +411,7 @@ function nsCast_(paras) {
 
   var names = Object.keys(C).filter(function (n) {
     var c = C[n], one = !/\s/.test(n);
+    if (known[n]) return true;
     if (one && lower[n.toLowerCase()] > Math.max(1, c.mid)) return false;
     if (titleRe.test(n)) return c.n >= 2 || c.sp > 0;
     if (c.sp && c.n >= 2) return !(c.place > c.n * 0.6 && c.sp < 2);
@@ -572,7 +578,10 @@ function parseNovel_(text, hints) {
     var s = nsSegments_(p.x, style, open); p.segs = s.segs; p.cont = open && s.segs[0].q; open = s.open;
   });
   var real = flat.filter(function (p) { return !p.br && !p.minor; });
-  var cast = nsCast_(real);
+  // People already met in earlier chapters of the same book (see nsAddChapters_).
+  var known = Object.create(null);
+  (hints.cast || []).forEach(function (c) { if (!c.role) [c.name].concat(c.aliases).forEach(function (n) { known[n] = c; }); });
+  var cast = nsCast_(real, known);
 
   var narrI = 0, narrLen = 0;
   real.forEach(function (p) { p.segs.forEach(function (s) { if (!s.q) { narrLen += s.x.length; narrI += (s.x.match(/\b(?:I|my|me)\b/g) || []).length; } }); });
@@ -632,7 +641,8 @@ function parseNovel_(text, hints) {
     if (!g && c.role) g = /queen|princess|woman|girl|waitress|nurse|witch|maid|landlady/.test(c.role) ? 'f' : /king|prince$|man|boy|priest|monk|landlord|butler/.test(c.role) ? 'm' : '';
     if (c.he + c.she > 2 && !NS_FEMALE_TITLE.test(c.name) && !NS_MALE_TITLE.test(c.name)) { var q = g ? 4 : 1.6; if (c.he > c.she * q) g = 'm'; else if (c.she > c.he * q) g = 'f'; }
     if (!g && c.he !== c.she) g = c.he > c.she ? 'm' : 'f';
-    c.gender = g || 'n';
+    var k = known[c.name] || known[c.aliases[0]];
+    c.gender = k && k.gender !== 'n' ? k.gender : g || 'n';
   });
 
   // Pass 2: attribution and blocks
@@ -778,6 +788,76 @@ function parseNovel_(text, hints) {
     stats: { dialogue: dcount, tagged: tagged, unknown: unk, scenes: sc, panels: panels }
   };
 }
+/* ---------- more chapters for a book that is already in the library ---------- */
+
+function nsChapNo_(t) { var m = /^(?:chapter|chap\.?|episode)\s+(\d{1,4})\b[\s.:—–\-]*(.*)$/i.exec(t); return m ? { n: +m[1], sub: nsKey_(m[2]) } : null; }
+function nsChapText_(c) { return c.blocks.map(function (b) { return b.x || (b.s ? b.s.map(function (s) { return s[1]; }).join(' ') : ''); }).join(' ').replace(/[^\p{L}\d]+/gu, ''); }
+/**
+ * Puts the chapters of `more` into `old` without disturbing what the reader already has.
+ * clash: what to do with a chapter that is in both but reads differently: 'new', 'old' or 'both'.
+ * Returns { novel, map, added, replaced, same, clash }. map[old chapter] is its new place, or -1 once replaced:
+ * reading positions, corrections and pictures are stored by chapter number and follow it.
+ */
+function nsAddChapters_(old, more, clash) {
+  var chars = old.characters.map(function (c) { return Object.assign({}, c, { aliases: c.aliases.slice() }); }), byName = Object.create(null), id = {};
+  function names(c) { return [c.name].concat(c.aliases); }
+  function learn(c) { names(c).forEach(function (n) { if (byName[n] == null) byName[n] = c.id; }); }
+  chars.forEach(learn);
+  more.characters.forEach(function (c) {
+    var hit = names(c).sort(function (a, b) { return b.length - a.length; }).map(function (n) { return byName[n]; }).filter(function (i) { return i != null && (chars[i].gender === c.gender || chars[i].gender === 'n' || c.gender === 'n'); })[0];
+    if (hit == null) { hit = chars.length; chars.push(Object.assign({}, c, { id: hit, aliases: c.aliases.slice() })); }
+    else {
+      var o = chars[hit]; o.mentions += c.mentions; if (o.gender === 'n') o.gender = c.gender;
+      names(c).forEach(function (n) { if (n !== o.name && o.aliases.indexOf(n) < 0) o.aliases.push(n); });
+      if (!o.look && c.look) { o.look = c.look; o.desc = c.desc; o.traits = c.traits; }
+    }
+    id[c.id] = hit; learn(chars[hit]);
+  });
+  function at(i) { return i == null ? null : id[i]; }
+  var scenes = 0; old.chapters.forEach(function (c) { c.blocks.forEach(function (b) { if (b.sc > scenes) scenes = b.sc; }); });
+  function bring(c) { return { i: 0, title: c.title, part: c.part, chars: c.chars, blocks: c.blocks.map(function (b) { b = Object.assign({}, b); if (b.t === 'd') b.c = at(b.c); if (b.g) b.g = Object.assign({}, b.g, { a: at(b.g.a), b: at(b.g.b) }); if (b.sc) b.sc += scenes; return b; }) }; }
+
+  // The same chapter: same number, and the same name unless one of them has none.
+  var list = old.chapters.map(function (c, i) { return { c: c, was: i, no: nsChapNo_(c.title), key: nsKey_(c.title) }; }), overlap = false;
+  var fresh = [], res = { added: 0, replaced: 0, same: 0, clash: [] };
+  more.chapters.forEach(function (c) {
+    var no = nsChapNo_(c.title), key = nsKey_(c.title), text = nsChapText_(c);
+    var hits = list.filter(function (e) { return e.was != null && (no && e.no ? no.n === e.no.n && (!no.sub || !e.no.sub || no.sub === e.no.sub) : !no && !e.no && key === e.key && (!c.part || !e.c.part || c.part === e.c.part)); });
+    if (no && list.some(function (e) { return e.was != null && e.no && e.no.n === no.n; })) overlap = true;
+    if (hits.some(function (e) { return nsChapText_(e.c) === text; })) { res.same++; return; }
+    if (hits.length) {
+      res.clash.push(c.title);
+      if (clash === 'old') return;
+      if (clash === 'new') { hits.forEach(function (e, n) { if (n) e.drop = true; }); hits[0].c = bring(c); hits[0].was = null; hits[0].swap = true; res.replaced++; return; }
+    }
+    fresh.push({ c: bring(c), was: null, no: no, key: key }); res.added++;
+  });
+  // Numbers the book does not have yet go in order. When they start again (a new volume), everything goes last.
+  if (overlap && clash !== 'new' && clash !== 'old') list = list.concat(fresh);
+  else {
+    var after = -1;
+    fresh.forEach(function (e) {
+      if (e.no) { after = -1; list.forEach(function (o, i) { if (o.no && o.no.n <= e.no.n) after = i; }); if (after < 0) { after = list.findIndex(function (o) { return o.no; }) - 1; if (after < -1) after = list.length - 1; } }
+      else if (after < 0) after = list.length - 1;
+      list.splice(++after, 0, e);
+    });
+  }
+  list = list.filter(function (e) { return !e.drop; });
+  var map = old.chapters.map(function () { return -1; }); list.forEach(function (e, i) { if (e.was != null) map[e.was] = i; });
+  var st = { dialogue: 0, tagged: 0, unknown: 0, scenes: 0, panels: 0 }, words = 0; chars.forEach(function (c) { c.lines = 0; });
+  var chapters = list.map(function (e, i) {
+    var seen = {};
+    e.c.blocks.forEach(function (b) {
+      words += (b.x || (b.s || []).map(function (s) { return s[1]; }).join(' ')).split(/\s+/).filter(Boolean).length;
+      if (b.t === 'd') { st.dialogue++; if (b.c == null) st.unknown++; else { chars[b.c].lines++; if (b.k > 0.65) st.tagged++; } }
+      if (b.t === 'a') st.panels++; if (b.sc && !seen[b.sc]) { seen[b.sc] = 1; st.scenes++; }
+    });
+    return Object.assign({}, e.c, { i: i });
+  });
+  var credits = {}; Object.keys(old.credits).forEach(function (k) { credits[k] = old.credits[k].concat((more.credits[k] || []).filter(function (x) { return old.credits[k].indexOf(x) < 0; })); });
+  res.novel = Object.assign({}, old, { meta: Object.assign({}, old.meta, { words: words }), credits: credits, chapters: chapters, characters: chars, stats: st });
+  res.map = map; return res;
+}
 /** True when a sentence says what somebody looks like, not what happens to them. */
 function nsDescribes_(s) {
   if (nsAction_(s).hard || /\b(?:gone|lost|vanished|missing|closed|opened|shut|rang|turned|shook (?:his|her) head|eyes? (?:met|fell|followed|went|moved|filled))\b/i.test(s)) return false;
@@ -810,4 +890,4 @@ function nsEnv_(t) {
   return { set: best, wx: /\b(?:rain|raining|downpour|storm)\b/i.test(t) ? 'rain' : /\b(?:snow|snowing|blizzard)\b/i.test(t) ? 'snow' : /\b(?:fog|mist|smoke)\b/i.test(t) ? 'fog' : '', night: /\b(?:night|moon|moonlight|midnight|dark|darkness|lantern|torch(?:es)?|stars)\b/i.test(t) };
 }
 
-if (typeof module !== 'undefined') module.exports = { parseNovel_, nsTraits_, nsHtmlToText_, nsDocxToText_, nsDecode_, nsHeading_ };
+if (typeof module !== 'undefined') module.exports = { parseNovel_, nsAddChapters_, nsTraits_, nsHtmlToText_, nsDocxToText_, nsDecode_, nsHeading_ };

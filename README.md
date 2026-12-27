@@ -60,6 +60,14 @@ Do step 7 on every device you read on. When the day's pictures are used up, the 
 - **Cast > Edit > Appearance**: say what the person looks like. The portrait is redrawn, and later panels follow it.
 - **Change picture**, under any panel: say what it should show.
 
+## Add more chapters
+
+In the library, press **Add chapters** on the book and choose a file that holds the new ones. Your place, corrections and pictures stay as they are.
+
+- Chapters are put in order by number. When the numbers start again, as in a second volume, they go at the end.
+- A chapter that is already there word for word is skipped. If the text differs, the site asks which one to use.
+- **Choose a file** always makes a separate book.
+
 ## Install it
 
 In Chrome or Edge use **Install app** in the bar or the address-bar icon. On iPhone and iPad use **Share > Add to Home Screen**. Books you have opened on a device can be read there offline.
@@ -70,7 +78,7 @@ In Chrome or Edge use **Install app** in the bar or the address-bar icon. On iPh
 NovelScape/
   library.json              list of books and reading positions
   novels/<Title> (<id>)/
-    source.<ext>            your file, unchanged
+    source.<ext>            your file, unchanged (source-2, source-3 for chapters added later)
     novel.json              chapters, dialogue, cast, panels, credits
     state.json              your corrections and the list of pictures
     characters/  panels/    pictures
