@@ -34,13 +34,27 @@ The site asks when you add your first book. Change it later in **Settings > Pict
 
 | Choice | Match to the text | Cost |
 | --- | --- | --- |
+| **Cloudflare** (FLUX.2 klein 4B) | Good. Follows the passage and the character descriptions, and uses each portrait so faces stay similar | Free, about 60 to 90 pictures a day (an estimate). Needs a free account and the setup below |
 | **Google Gemini** | Best. Reads the passage and the character descriptions, and reuses each portrait so faces stay the same | About $0.034 a picture when checked in December 2026. Needs a key from <https://aistudio.google.com/apikey> with billing on |
-| **Free picture service** (Pollinations) | Good on simple scenes. Faces can change between panels | Free, no account, can be slow or busy |
 | **Built-in sketches** | Shows the kind of action only | Free, works offline |
 
-With the first two, descriptions and short passages from the book are sent to that service. Up to 12 portraits are drawn when you add a book, and panels only as you reach them. Set a spending limit in Google Cloud if you use Gemini.
+With the first two, descriptions and short passages from the book are sent to that service, along with the portraits of the people in each panel. Up to 12 portraits are drawn when you add a book, and panels only as you reach them. Set a spending limit in Google Cloud if you use Gemini.
 
-The Gemini key is stored only in your browser. Never put it in a file on GitHub.
+The Gemini key and the Worker password are stored only in your browser. Never put them in a file on GitHub.
+
+### Set up Cloudflare (once, about 10 minutes, free)
+
+Pictures are drawn through a small relay, called a Worker, in your own Cloudflare account.
+
+1. Create a free account at <https://dash.cloudflare.com/sign-up>. Stay on the free plan: requests past the daily limit then fail instead of being charged.
+2. Open **Workers & Pages** and create a Worker from **Hello World**. Name it, for example, `novelscape`, and deploy it.
+3. Press **Edit code**. Replace everything there with the contents of `cloudflare/worker.js`, then press **Deploy**.
+4. Under **Bindings**, add **Workers AI** and name it `AI`.
+5. Under **Settings > Variables and Secrets**, add a **Secret** named `PASSWORD`. Make up a long password of plain letters and numbers, used nowhere else. Press **Deploy**.
+6. Copy the Worker's address. It ends with `.workers.dev`.
+7. In NovelScape open **Settings > Pictures > Change**, choose **Cloudflare**, and enter the address and the password. The site checks both before it saves them.
+
+Do step 7 on every device you read on. When the day's pictures are used up, the site says when more are available and shows simple sketches until then. The allowance starts again at 00:00 UTC.
 
 **If a picture is wrong**
 - **Cast > Edit > Appearance**: say what the person looks like. The portrait is redrawn, and later panels follow it.

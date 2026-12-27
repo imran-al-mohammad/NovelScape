@@ -118,13 +118,29 @@ async function drawCast(s) {
 /* ---------- choosing how pictures are drawn ---------- */
 function pictureChoice(next) { if (Art.get().engine) return next(); pictureSheet(next); }
 function pictureSheet(next) {
-  const c = Art.get(); let pick = c.engine || 'free';
+  const c = Art.get(); let pick = c.engine || 'cloud';
   const key = h('input', { id: 'a-key', type: 'password', value: c.key, autocomplete: 'off', placeholder: 'Paste your key' }), model = h('input', { id: 'a-model', value: c.model, spellcheck: false }), err = h('p.err', { role: 'alert' });
-  const more = h('div', { style: { padding: '20px 0 0' } }, h('div.field', null, h('label.label', { htmlFor: 'a-key' }, 'Gemini API key'), key), h('div.field', null, h('label.label', { htmlFor: 'a-model' }, 'Model'), model), h('p.note', null, 'Get a key at ', h('a', { href: 'https://aistudio.google.com/apikey', target: '_blank', rel: 'noopener' }, 'aistudio.google.com/apikey'), '. Billing must be on. The key stays in this browser.'));
-  const opt = (v, t, d) => h('label.opt', null, h('input', { type: 'radio', name: 'engine', value: v, checked: v === pick, onchange: () => { pick = v; more.hidden = v !== 'gemini'; } }), h('span', null, h('b', null, t), h('span', null, d))); more.hidden = pick !== 'gemini';
-  const d = sheet('How should pictures be drawn?', h('form', { onsubmit: e => { e.preventDefault(); if (pick === 'gemini' && !key.value.trim()) { err.textContent = 'Paste a Gemini API key, or choose another option.'; return; } Art.set({ engine: pick, key: key.value.trim(), model: model.value.trim() || 'gemini-nano-banana-2.1' }); d.close(); next ? next() : (R && repaint()); } },
-    opt('gemini', 'Google Gemini, best match', 'Follows the book closely and keeps faces the same between panels. Google charges your key for each picture, about 3 to 4 US cents.'), opt('free', 'Free picture service', 'Pollinations, no account needed. Follows the description, but it is slower and faces can change between panels.'), opt('sketch', 'Built-in sketches', 'Simple drawings made on this device. They show the kind of action, not the details in the text.'),
-    more, h('p.note', { style: { margin: '20px 0' } }, 'With the first two, descriptions and short passages from the book are sent to that service. Panels are drawn only as you reach them.'), err, h('button.btn', { type: 'submit' }, 'Use this')), true);
+  const url = h('input', { id: 'a-url', value: c.url, inputMode: 'url', autocapitalize: 'off', autocomplete: 'off', spellcheck: false, placeholder: 'novelscape.your-name.workers.dev' }), pass = h('input', { id: 'a-pass', type: 'password', value: c.pass, autocomplete: 'off' }), use = h('button.btn', { type: 'submit' }, 'Use this');
+  const gem = h('div', { style: { padding: '20px 0 0' } }, h('div.field', null, h('label.label', { htmlFor: 'a-key' }, 'Gemini API key'), key), h('div.field', null, h('label.label', { htmlFor: 'a-model' }, 'Model'), model), h('p.note', null, 'Get a key at ', h('a', { href: 'https://aistudio.google.com/apikey', target: '_blank', rel: 'noopener' }, 'aistudio.google.com/apikey'), '. Billing must be on. The key stays in this browser.'));
+  const cf = h('div', { style: { padding: '20px 0 0' } }, h('div.field', null, h('label.label', { htmlFor: 'a-url' }, 'Worker address'), url), h('div.field', null, h('label.label', { htmlFor: 'a-pass' }, 'Worker password'), pass), h('p.note', null, 'README.md, part 3, shows how to set up the Worker once. Both stay in this browser.'));
+  const fit = () => { gem.hidden = pick !== 'gemini'; cf.hidden = pick !== 'cloud'; err.textContent = ''; }; fit();
+  const opt = (v, t, d) => h('label.opt', null, h('input', { type: 'radio', name: 'engine', value: v, checked: v === pick, onchange: () => { pick = v; fit(); } }), h('span', null, h('b', null, t), h('span', null, d)));
+  const submit = async e => {
+    e.preventDefault(); if (use.disabled) return; err.textContent = '';
+    if (pick === 'gemini' && !key.value.trim()) { err.textContent = 'Paste a Gemini API key, or choose another option.'; return; }
+    const v = { engine: pick, key: key.value.trim(), model: model.value.trim() || 'gemini-nano-banana-2.1' };
+    if (pick === 'cloud') {
+      let a = url.value.trim().replace(/\/+$/, ''); const w = pass.value.trim(); if (a && !/^https?:\/\//i.test(a)) a = 'https://' + a;
+      if (!a || !w) { err.textContent = 'Enter the Worker address and password, or choose another option.'; return; }
+      use.disabled = true; use.textContent = 'Checking'; let bad = ''; try { await Art.test(a, w); } catch (x) { bad = x.message; } use.disabled = false; use.textContent = 'Use this';
+      if (!d.open || pick !== 'cloud') return; // closed, or another option chosen, while checking
+      if (bad) { err.textContent = bad; return; } v.url = a; v.pass = w;
+    }
+    Art.set(v); d.close(); next ? next() : (R && repaint());
+  };
+  const d = sheet('How should pictures be drawn?', h('form', { onsubmit: submit },
+    opt('cloud', 'Cloudflare, free every day', 'Your own Cloudflare Worker draws about 60 to 90 pictures a day at no cost. Follows the description and uses the portraits, so faces stay similar.'), opt('gemini', 'Google Gemini, paid', 'Follows the book closely and keeps faces the same between panels. Google charges your key for each picture, about 3 to 4 US cents.'), opt('sketch', 'Built-in sketches', 'Simple drawings made on this device. They show the kind of action, not the details in the text.'),
+    cf, gem, h('p.note', { style: { margin: '20px 0' } }, 'With the first two, descriptions and short passages from the book are sent to that service. Panels are drawn only as you reach them.'), err, use), true);
 }
 
 /* ---------- book ---------- */
@@ -295,7 +311,7 @@ async function squarePic(file) { const u = URL.createObjectURL(file); try { cons
 /* ---------- settings, export, installable app ---------- */
 function settings() {
   const seg = (label, key, opts) => { const g = h('div.seg', { role: 'group', 'aria-label': label }); const draw = () => g.replaceChildren(...opts.map(([v, t]) => h('button', { 'aria-pressed': String(prefs[key] === v), onclick: () => { prefs[key] = v; applyPrefs(); draw(); if (R && key !== 'size') repaint(); } }, t))); draw(); return h('div.set', null, h('p.label', null, label), g); };
-  const NAMES = { gemini: 'Google Gemini', free: 'Free picture service', sketch: 'Built-in sketches' }, d = sheet('Settings', [seg('Reading', 'mode', [['scroll', 'Continuous'], ['chapter', 'By chapter']]), seg('Text size', 'size', [[16, '16'], [17, '17'], [18, '18'], [21, '21']]), seg('Fight scenes', 'art', [[true, 'Panels'], [false, 'Text only']]),
+  const NAMES = { gemini: 'Google Gemini', cloud: 'Cloudflare', sketch: 'Built-in sketches' }, d = sheet('Settings', [seg('Reading', 'mode', [['scroll', 'Continuous'], ['chapter', 'By chapter']]), seg('Text size', 'size', [[16, '16'], [17, '17'], [18, '18'], [21, '21']]), seg('Fight scenes', 'art', [[true, 'Panels'], [false, 'Text only']]),
     !PACK && h('div.set', null, h('p.label', null, 'Pictures'), h('p.note', null, NAMES[Art.get().engine] || 'Not chosen yet', Art.halted() ? '. ' + Art.halted() : ''), h('div.row', null, h('button.btn.ghost', { onclick: () => { d.close(); pictureSheet(); } }, 'Change'))),
     !PACK && h('div.set', null, h('p.label', null, 'Google Drive'), h('p.note', null, sync.linked ? 'Books are saved in the NovelScape folder in your Drive. This site can see only files it made.' : 'Not connected. Books are only on this device.', sync.problem ? ' ' + sync.problem : ''), h('div.row', null, syncButton(), sync.linked && h('button.btn.ghost', { onclick: () => { Store.disconnect(); d.close(); toast('Disconnected. Your Drive files stay where they are.'); } }, 'Disconnect'))),
     R && !PACK && h('div.set', null, h('p.label', null, 'Export this book'), h('div.row', null, h('button.btn.ghost', { onclick: exportText }, 'Plain text'), h('button.btn.ghost', { onclick: exportPackage }, 'Interactive file')), h('p.note', null, 'The interactive file opens in any browser without a connection. Share it only if you hold the rights to the book.'))]);
