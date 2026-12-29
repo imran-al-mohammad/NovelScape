@@ -138,6 +138,19 @@ const Store = (() => {
       if (v && (e.nat || 0) > (v.at || 0) && token()) { const b = await driveGet(path).catch(() => null), n = b && JSON.parse(await b.text()); if (n && (n.at || 0) > (v.at || 0)) { await kv.set('f:' + path, n); return n; } }
       return v || read(path);
     },
+    async saveNovel(id, novel) {
+      const at = Date.now(); novel.at = at;
+      await locked(async () => {
+        const l = await library(), e = l.novels.find(n => n.id === id);
+        if (!e) throw new Error('This novel is no longer in the library.');
+        e.nat = at;
+        const d = (await kv.get('dirty')) || {};
+        d[id + '/novel.json'] = { what: 'put', n: Math.random() };
+        d[LIB] = { what: 'put', n: Math.random() };
+        await tx('readwrite', o => { o.put(novel, 'f:' + id + '/novel.json'); o.put(l, 'f:' + LIB); return o.put(d, 'dirty'); });
+      });
+      later();
+    },
     /** Saves a book that has been given more chapters, with everything that points into it, in one step. */
     async grow(id, file, ext, novel, st, pos) {
       const at = Date.now(), e = (await library()).novels.find(n => n.id === id), k = ((e && e.files) || 1) + 1, src = id + '/source-' + k + '.' + ext, s = JSON.parse(JSON.stringify({ ...st, at })); novel.at = at;
