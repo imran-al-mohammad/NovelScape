@@ -60,13 +60,13 @@ function clientIdSheet() {
 }
 
 async function home() {
-  const file = h('input', { type: 'file', accept: '.pdf,.txt,.doc,.docx,.epub,.md,.markdown', hidden: true, onchange: () => file.files[0] && start(file.files[0]) });
+  const file = h('input', { type: 'file', accept: '.pdf,.txt,.doc,.docx,.epub,.md,.markdown', multiple: true, hidden: true, onchange: () => file.files.length && start([...file.files]) });
   let into = null; const extra = h('input', { type: 'file', accept: file.accept, hidden: true, onchange: () => extra.files[0] && into && addChapters(into, extra.files[0]) });
   const cv = h('canvas', { width: 1680, height: 840, role: 'img', 'aria-label': 'Ink sketch of two figures crossing swords in the rain' });
-  const over = h('div.wrap.over'), shelf = h('div.shelf-box'), pick = () => file.click(), start = f => pictureChoice(() => process(f));
-  const drop = h('div.drop', null, h('h2', null, 'Add a novel'), h('p.soft', null, 'PDF, EPUB, DOCX, DOC, TXT or Markdown, up to 50 MB. Add books you have the right to use. The book is kept on this device and, once you connect it, in your own Google Drive.'), h('button.btn', { onclick: pick }, 'Choose a file'));
+  const over = h('div.wrap.over'), shelf = h('div.shelf-box'), pick = () => file.click(), start = files => pictureChoice(() => files.length > 1 ? processSeries(files) : process(files[0]));
+  const drop = h('div.drop', null, h('h2', null, 'Add a novel or series'), h('p.soft', null, 'Choose one book, or choose several volumes to put them together as one series with a shared cast. PDF, EPUB, DOCX, DOC, TXT or Markdown, up to 50 MB each. Add books you have the right to use. The book is kept on this device and, once you connect it, in your own Google Drive.'), h('button.btn', { onclick: pick }, 'Choose files'));
   for (const t of ['dragover', 'dragenter']) drop.addEventListener(t, e => { e.preventDefault(); drop.classList.add('over-it'); });
-  drop.addEventListener('dragleave', () => drop.classList.remove('over-it')); drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over-it'); if (e.dataTransfer.files[0]) start(e.dataTransfer.files[0]); });
+  drop.addEventListener('dragleave', () => drop.classList.remove('over-it')); drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over-it'); if (e.dataTransfer.files.length) start([...e.dataTransfer.files]); });
   app.append(bar(h('span.mark.grow', null, 'NovelScape'), installBtn(), syncButton(), h('button.label', { onclick: settings }, 'Settings')), h('main', null, h('section.hero', null, cv, over), h('div.wrap', null, shelf, h('div.sect', null, drop), file, extra)));
   Sketch.panel(cv, HEROES[0], i => HERO_CAST[i]);
   const paint = list => {
@@ -74,7 +74,7 @@ async function home() {
     over.replaceChildren(...(cur ? [h('h1', null, cur.title), h('p.soft', null, [cur.author, cur.progress ? Math.round(cur.progress.p * 100) + '% read' : 'Not started'].filter(Boolean).join(', ')), h('button.btn', { onclick: () => go('read', cur.id) }, cur.progress ? 'Continue reading' : 'Start reading')]
       : [h('h1', null, 'Read it like you are watching it'), h('p.soft', null, 'Dialogue gets a face and a name. Fights become illustrated panels. The rest stays a novel.'), h('button.btn', { onclick: pick }, 'Add your first novel')]));
     shelf.replaceChildren(...(list.length ? [h('section.sect', null, h('h2', null, 'Library'), h('ul.shelf', null, list.map(n => h('li', null,
-      h('button.open', { onclick: () => go('read', n.id) }, h('h2', null, n.title), h('p.soft', null, [n.author, n.chapters + (n.chapters === 1 ? ' chapter' : ' chapters'), n.characters + ' characters', n.panels ? n.panels + ' panels' : ''].filter(Boolean).join(', '))),
+      h('button.open', { onclick: () => go('read', n.id) }, h('h2', null, n.title), h('p.soft', null, [n.author, n.series && n.series.length > 1 ? n.series.length + ' books in one series' : null, n.chapters + (n.chapters === 1 ? ' chapter' : ' chapters'), n.characters + ' characters', n.panels ? n.panels + ' panels' : ''].filter(Boolean).join(', '))),
       h('div.row', null, h('button.btn.ghost.small', { 'aria-label': 'Add chapters to ' + n.title, onclick: () => { into = n; extra.value = ''; extra.click(); } }, 'Add chapters'), h('button.btn.ghost.small', { 'aria-label': 'Remove ' + n.title, onclick: () => confirmBox('Remove this novel?', n.title + ' is removed from this device.' + (sync.linked ? ' Its folder moves to your Google Drive bin, where you can restore it.' : ''), 'Remove', async () => { try { await Store.remove(n.id); local.del('pos.' + n.id); show('home'); } catch (e) { toast(e.message); } }) }, 'Remove')),
       n.progress && h('i', { style: { width: n.progress.p * 100 + '%' } })))))] : []));
   };
@@ -107,7 +107,13 @@ async function addChapters(entry, file) {
   try {
     if (Store.token()) await Store.sync();
     const old = await Store.novel(id); if (!old) throw new Error('The text of this novel is not on this device or in Drive yet.');
-    const { ext, novel: more } = await readFile(file, s, old.characters);
+    const st = await Store.state(id), edits = fixEdits(st.edits), hints = old.characters.map((c, i) => ({ ...c, aliases: [...new Set([...(Object.prototype.hasOwnProperty.call(edits.aliases, i) ? edits.aliases[i] : c.aliases || []), ...(edits.names[i] ? [edits.names[i]] : [])])] }));
+    const { ext, novel: more } = await readFile(file, s, hints);
+    if (entry.series) {
+      const base = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim() || 'New volume'; let part = base, suffix = 2;
+      while (entry.series.indexOf(part) >= 0) part = base + ' (' + suffix++ + ')';
+      more.chapters.forEach(ch => { ch.part = [part, ch.part].filter((x, i, a) => x && a.indexOf(x) === i).join(', '); });
+    }
     let how = 'both', r = nsAddChapters_(old, more, how);
     if (r.clash.length) {
       how = await clashChoice(s, r.clash); if (!how) return;
@@ -115,8 +121,8 @@ async function addChapters(entry, file) {
     }
     if (!here()) return; // the reader left while the file was read
     if (!r.added && !r.replaced) { toast('Nothing to add. These chapters are already in the book.'); return go('home', null, true); }
-    s.set(2); const st = await Store.state(id), cur = (await Store.list()).find(n => n.id === id); if (!cur) throw new Error('This novel is no longer in the library.');
-    const edits = fixEdits(st.edits), art = { p: {}, a: {}, ...st.art }, old_ = [], move = o => { const out = {}; for (const k in o) { const [c, b] = k.split('-'), n = r.map[c]; if (n >= 0) out[n + '-' + b] = o[k]; else if (o[k] && o[k].f) old_.push(o[k].f); } return out; };
+    s.set(2); const cur = (await Store.list()).find(n => n.id === id); if (!cur) throw new Error('This novel is no longer in the library.');
+    const art = { p: {}, a: {}, ...st.art }, old_ = [], move = o => { const out = {}; for (const k in o) { const [c, b] = k.split('-'), n = r.map[c]; if (n >= 0) out[n + '-' + b] = o[k]; else if (o[k] && o[k].f) old_.push(o[k].f); } return out; };
     edits.speakers = move(edits.speakers); edits.notes = move(edits.notes); art.a = move(art.a); art.w = move(art.w || {});
     const proof = st.proof && st.proof.pending ? { pending: st.proof.pending.flatMap(x => { const [c, b, q] = x.id.split('/'), n = r.map[c], id_ = n + '/' + b + '/' + q; return n >= 0 && proofTarget(r.novel, id_) ? [{ ...x, id: id_ }] : []; }) } : null;
     const mine = local.get('pos.' + id), last = mine && (!cur.progress || mine.at >= cur.progress.at) ? mine : cur.progress, pos = last && movePos(last, old, r);
@@ -149,6 +155,27 @@ async function process(file) {
     s.set(2); const e = await Store.add(file, ext, novel, file.name); s.set(3);
     await setBook(e.id, novel, await Store.state(e.id), e); await drawCast(s);
   } catch (e) { s.fail(e, () => process(file)); }
+}
+async function processSeries(files) {
+  files = files.slice().sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
+  try { history.pushState({ view: 'proc' }, ''); } catch { /* sandbox */ } leave(); leave = () => {};
+  const s = stage('Series: ' + files[0].name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' '));
+  try {
+    let novel = null, titleCounts = Object.create(null), sources = [];
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i], parsed = await readFile(file, s, novel ? novel.characters : undefined), more = parsed.novel;
+      const base = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
+      const label = (more.meta.title || base || 'Volume ' + (i + 1)).trim();
+      titleCounts[label] = (titleCounts[label] || 0) + 1;
+      const part = titleCounts[label] > 1 ? label + ' (' + titleCounts[label] + ')' : label;
+      more.chapters.forEach(ch => { ch.part = [part, ch.part].filter((x, i, a) => x && a.indexOf(x) === i).join(', '); });
+      if (!novel) novel = more;
+      else novel = nsAddChapters_(novel, more, 'both').novel;
+      sources.push({ file, ext: parsed.ext });
+    }
+    s.set(2); const entry = await Store.addSeries(sources, novel); s.set(3);
+    await setBook(entry.id, novel, await Store.state(entry.id), entry); await drawCast(s);
+  } catch (e) { s.fail(e, () => processSeries(files)); }
 }
 const CAST_LIMIT = 12;
 async function drawCast(s) {
@@ -194,7 +221,7 @@ function pictureSheet(next) {
 /* ---------- book ---------- */
 let B = null, bookReady = Promise.resolve();
 const faces = new Map();
-const person = id => { if (id == null || !B) return null; let i = id, n = 0; while (B.edits.merge[i] != null && n++ < 20) i = B.edits.merge[i]; const c = B.novel.characters[i]; if (!c) return null; const own = B.edits.looks[i]; return { ...c, name: B.edits.names[i] || c.name, look: own || c.look, traits: own ? nsTraits_(c, [own]) : c.traits, seed: c.seed + (B.edits.seeds[i] || 0) * 7919 }; };
+const person = id => { if (id == null || !B) return null; let i = id, n = 0; while (B.edits.merge[i] != null && n++ < 20) i = B.edits.merge[i]; const c = B.novel.characters[i]; if (!c) return null; const own = B.edits.looks[i], name = B.edits.names[i] || c.name, aliases = Object.prototype.hasOwnProperty.call(B.edits.aliases, i) ? B.edits.aliases[i] : c.aliases || []; return { ...c, name, aliases: [...new Set([...aliases, ...(B.edits.names[i] ? [B.edits.names[i]] : [])])].filter(a => a !== name), look: own || c.look, traits: own ? nsTraits_(c, [own]) : c.traits, seed: c.seed + (B.edits.seeds[i] || 0) * 7919 }; };
 const cast = () => { const t = {}; B.novel.chapters.forEach((c, ci) => c.blocks.forEach((b, bi) => { if (b.t === 'd') { const p = person(speaker(b, ci, bi)); if (p) t[p.id] = (t[p.id] || 0) + 1; } })); return B.novel.characters.filter(c => B.edits.merge[c.id] == null).map(c => ({ ...person(c.id), lines: t[c.id] || 0 })).sort((a, b) => b.lines - a.lines || b.mentions - a.mentions); };
 const speaker = (b, ci, bi) => { const k = ci + '-' + bi; return k in B.edits.speakers ? B.edits.speakers[k] : b.c; };
 /* Portraits. B.art.p[id] = {f: file, up: true when the reader added it} */
@@ -224,7 +251,7 @@ async function drawFace(p) { const id = B.id; await setFace(id, p.id, await Art.
 async function clearFace(pid) { const a = B.art.p[pid]; if (!a) return; delete B.art.p[pid]; await Store.dropPicture(B.id, a.f); showFace(pid); await saveState(); }
 const saveState = () => PACK ? Promise.resolve() : Store.saveState(B.id, { edits: B.edits, art: B.art, proof: B.proof || null }).catch(e => toast(e.message));
 const saveEdits = saveState;
-const fixEdits = e => ({ names: {}, merge: {}, speakers: {}, seeds: {}, looks: {}, notes: {}, ...e });
+const fixEdits = e => ({ names: {}, aliases: {}, merge: {}, speakers: {}, seeds: {}, looks: {}, notes: {}, ...e });
 async function setBook(id, novel, st, entry) {
   if (!PACK && Art.get().engine === 'comic') await Comic.load(); // sketches are used if this fails
   for (const u of faces.values()) if (/^blob:/.test(u)) URL.revokeObjectURL(u); faces.clear();
@@ -297,8 +324,9 @@ function chapterView(ci) {
   return sec;
 }
 function sayView(b, ci, bi) {
-  const p = person(speaker(b, ci, bi)), key = ci + '-' + bi, sure = key in B.edits.speakers || b.k >= .5;
-  return h(p ? 'div.say' : 'div.say.none', { 'data-b': key }, p && h('div.face', null, faceImg(p, comic() ? Comic.mood(...[true, false].map(q => b.s.filter(s => (s[0] === 'q') === q).map(s => s[1]).join(' '))) : 0)), h('div', null, h(sure || !p ? 'button.who' : 'button.who.guess', { title: 'Change the speaker', 'aria-label': (p ? p.name : 'Unknown speaker') + ', change the speaker', onclick: () => pickSpeaker(ci, bi) }, p ? p.name : 'Unattributed'), h('p.txt', null, b.s.map((s, i) => [i ? ' ' : '', s[0] === 'q' ? prose(s[1]) : h('span.tag', null, prose(s[1]))]))));
+  const p = person(speaker(b, ci, bi)), key = ci + '-' + bi, sure = key in B.edits.speakers || b.k >= .75;
+  const label = p && !sure ? 'Maybe ' + p.name : p ? p.name : 'Unattributed';
+  return h(p ? 'div.say' : 'div.say.none', { 'data-b': key }, p && h('div.face', null, faceImg(p, comic() ? Comic.mood(...[true, false].map(q => b.s.filter(s => (s[0] === 'q') === q).map(s => s[1]).join(' '))) : 0)), h('div', null, h(sure || !p ? 'button.who' : 'button.who.guess', { title: 'Change the speaker', 'aria-label': label + ', change the speaker', onclick: () => pickSpeaker(ci, bi) }, label), h('p.txt', null, b.s.map((s, i) => [i ? ' ' : '', s[0] === 'q' ? prose(s[1]) : h('span.tag', null, prose(s[1]))]))));
 }
 const ACT = { punch: 'strikes', kick: 'kicks', slash: 'slashes at', clash: 'crosses blades with', thrust: 'lunges at', shoot: 'fires at', arrow: 'looses an arrow at', grapple: 'grapples with', throw: 'throws', dodge: 'dodges', fall: 'falls before', run: 'runs from', explode: 'shields from a blast near', draw: 'raises a weapon against', stand: 'faces', eyes: 'glares at' };
 const panelAlt = g => 'Sketch: ' + ((person(g.a) || {}).name || 'a figure') + ' ' + (ACT[g.k] || 'faces') + ' ' + ((person(g.b) || {}).name || 'an opponent');
@@ -361,7 +389,7 @@ function pickSpeaker(ci, bi) {
   const d = sheet('Who is speaking?', h('ul.pick', null, cast().map(p => h('li', null, h('button', { onclick: () => set(p.id) }, faceImg(p), p.name))), h('li', null, h('button', { onclick: () => set(null) }, 'Nobody named'))), true);
 }
 function castSheet() {
-  if (!B) return; const list = h('div'), tools = h('div.row', { style: { marginTop: '16px' } }), d = sheet('Cast', [h('p.note', null, 'Portraits follow the appearance written for each person. Edit it if the book says more, or add your own picture.'), tools, list]);
+  if (!B) return; const list = h('div'), tools = h('div.row', { style: { marginTop: '16px' } }), d = sheet('Cast', [h('p.note', null, 'Portraits follow the appearance written for each person. Edit it if the book says more, add nicknames so dialogue tags can find the right person, or add your own picture.'), tools, list]);
   let dirty = false; d.addEventListener('close', () => { if (dirty) repaint(); });
   const busy = new Set(), draw = async p => { busy.add(p.id); paint(); try { await drawFace(person(p.id)); } catch (e) { if (!e.skipped) toast(e.message); } busy.delete(p.id); if (d.isConnected) paint(); };
   const paint = () => {
@@ -371,8 +399,31 @@ function castSheet() {
       return h('div.person', null, faceImg(p), h('div', null, h('h3', null, p.name), h('p.soft', null, `${p.lines} ${p.lines === 1 ? 'line' : 'lines'}` + (p.aliases.length ? '. Also ' + p.aliases.slice(0, 4).join(', ') : ''), h('br'), p.look ? p.look.slice(0, 200) + (p.look.length > 200 ? '…' : '') : 'The book gives no clear description. Add one with Edit.'),
         !PACK && h('div.row', null, h('button.btn', { disabled: busy.has(p.id), onclick: () => { if (Art.on()) return draw(p); if (/sketch|comic/.test(Art.get().engine)) { B.edits.seeds[p.id] = (B.edits.seeds[p.id] || 0) + 1; dirty = true; if (a && !a.up) clearFace(p.id).then(paint); else { saveState(); paint(); } return; } Art.halted() ? toast(Art.halted()) : pictureSheet(() => paint()); } }, busy.has(p.id) ? 'Drawing' : a ? 'Draw again' : 'Draw'), h('button.btn.ghost', { onclick: () => f.click() }, 'Add picture'), f, a && h('button.btn.ghost', { onclick: async () => { await clearFace(p.id); dirty = true; paint(); } }, 'Remove'), h('button.btn.ghost', { onclick: () => edit(p) }, 'Edit')))); })); };
   const upload = async (p, file) => { try { const b = await (await fetch(await squarePic(file))).blob(); await setFace(B.id, p.id, b, true); dirty = true; paint(); toast('Picture saved'); } catch (e) { toast(e.message); } };
-  const edit = p => { const name = h('input', { id: 'ch-name', value: p.name, maxLength: 80 }), look = h('textarea', { id: 'ch-look', value: p.look || '', maxLength: 900, placeholder: 'Age, build, face, hair, clothes. For example: a girl of sixteen with freckles and a long braid of red hair, in a patched sailor’s jacket.' }), same = h('select', { id: 'ch-same' }, h('option', { value: '' }, 'Nobody else'), cast().filter(q => q.id !== p.id).map(q => h('option', { value: q.id }, q.name)));
-    const e = sheet('Edit character', [h('div.field', null, h('label.label', { htmlFor: 'ch-name' }, 'Name'), name), h('div.field', null, h('label.label', { htmlFor: 'ch-look' }, 'Appearance'), look), h('div.field', null, h('label.label', { htmlFor: 'ch-same' }, 'Same person as'), same), h('div.row', null, h('button.btn', { onclick: () => { const v = name.value.trim(), l = look.value.trim(), src = B.novel.characters[p.id], changed = l !== (p.look || ''); if (v && v !== src.name) B.edits.names[p.id] = v; else delete B.edits.names[p.id]; if (l && l !== src.look) B.edits.looks[p.id] = l; else delete B.edits.looks[p.id]; if (same.value !== '') B.edits.merge[p.id] = +same.value; dirty = true; saveState(); e.close(); paint(); const a = B.art.p[p.id]; if (changed && Art.on() && !(a && a.up) && same.value === '') draw(p); } }, 'Save'))], true); };
+  const edit = p => {
+    const name = h('input', { id: 'ch-name', value: p.name, maxLength: 80 });
+    const aliases = h('textarea', { id: 'ch-aliases', value: (p.aliases || []).join('\n'), placeholder: 'One per line, for example: Bob\nBobby' });
+    const look = h('textarea', { id: 'ch-look', value: p.look || '', maxLength: 900, placeholder: 'Age, build, face, hair, clothes. For example: a girl of sixteen with freckles and a long braid of red hair, in a patched sailor’s jacket.' });
+    const same = h('select', { id: 'ch-same' }, h('option', { value: '' }, 'Nobody else'), cast().filter(q => q.id !== p.id).map(q => h('option', { value: q.id }, q.name)));
+    const e = sheet('Edit character', [
+      h('div.field', null, h('label.label', { htmlFor: 'ch-name' }, 'Name'), name),
+      h('div.field', null, h('label.label', { htmlFor: 'ch-aliases' }, 'Other names and nicknames'), aliases),
+      h('p.note', null, 'Use one name per line. A name shared by different people stays ambiguous.'),
+      h('div.field', null, h('label.label', { htmlFor: 'ch-look' }, 'Appearance'), look),
+      h('div.field', null, h('label.label', { htmlFor: 'ch-same' }, 'Same person as'), same),
+      h('div.row', null, h('button.btn', { onclick: () => {
+        const v = name.value.trim(), l = look.value.trim(), src = B.novel.characters[p.id], changed = l !== (p.look || ''), seen = new Set(), al = aliases.value.split(/\r?\n/).map(x => x.trim()).filter(x => x && x.toLocaleLowerCase() !== v.toLocaleLowerCase() && !seen.has(x.toLocaleLowerCase()) && seen.add(x.toLocaleLowerCase())), removed = (p.aliases || []).filter(x => !al.some(a => a.toLocaleLowerCase() === x.toLocaleLowerCase()));
+        if (v && v !== src.name) { B.edits.names[p.id] = v; if (!al.some(x => x.toLocaleLowerCase() === src.name.toLocaleLowerCase())) al.push(src.name); } else delete B.edits.names[p.id];
+        if (l && l !== src.look) B.edits.looks[p.id] = l; else delete B.edits.looks[p.id];
+        if (same.value !== '') {
+          const target = +same.value, targetChar = B.novel.characters[target], targetAliases = Object.prototype.hasOwnProperty.call(B.edits.aliases, target) ? B.edits.aliases[target] : targetChar.aliases || [];
+          B.edits.merge[p.id] = target; B.edits.aliases[target] = [...new Set([...targetAliases, ...al, src.name])]; targetChar.aliases = B.edits.aliases[target].filter(x => x !== targetChar.name);
+        } else { B.edits.aliases[p.id] = al; src.aliases = al.filter(x => x !== src.name); }
+        const allAliases = { ...B.edits.aliases }; Object.keys(B.edits.names).forEach(i => { allAliases[i] = [...(allAliases[i] || []), B.edits.names[i]]; });
+        nsApplyAliases_(B.novel, allAliases, B.edits.merge, removed); dirty = true; saveState(); if (!PACK) Store.saveNovel(B.id, B.novel).catch(x => toast(x.message));
+        e.close(); paint(); const a = B.art.p[p.id]; if (changed && Art.on() && !(a && a.up) && same.value === '') draw(p);
+      } }, 'Save'))
+    ], true);
+  };
   paint(); if (Object.keys(B.edits.merge).length) list.after(h('div.set', null, h('button.link', { onclick: ev => { B.edits.merge = {}; dirty = true; saveState(); paint(); ev.target.remove(); } }, 'Undo all merged characters')));
 }
 async function squarePic(file) { const u = URL.createObjectURL(file); try { const i = await new Promise((ok, no) => { const m = new Image(); m.onload = () => ok(m); m.onerror = () => no(new Error('That picture could not be opened. Use a JPEG, PNG or WebP file.')); m.src = u; }); const s = Math.min(i.naturalWidth, i.naturalHeight), cv = h('canvas', { width: 640, height: 640 }); cv.getContext('2d').drawImage(i, (i.naturalWidth - s) / 2, (i.naturalHeight - s) * .25, s, s, 0, 0, 640, 640); return cv.toDataURL('image/jpeg', .88); } finally { URL.revokeObjectURL(u); } }

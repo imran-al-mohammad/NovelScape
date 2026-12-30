@@ -1,7 +1,7 @@
 /* NovelScape service worker: keeps the app itself available offline.
    Books and pictures live in IndexedDB. Requests to other sites are never touched.
    Raise VERSION whenever you change a file. */
-const VERSION = 'novelscape-2.5.0';
+const VERSION = 'novelscape-2.5.4';
 const BIG = 'large-1'; // raise when the files in vendor/harper or vendor/comic change
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'css/style.css', 'vendor/fflate.js', 'vendor/pdf.min.js', 'vendor/pdf.worker.min.js', 'icons/icon-192.png',
   ...['config', 'parser', 'extract', 'sketch', 'comic', 'art', 'proofread', 'harper-worker', 'store', 'app'].map(f => `js/${f}.js`),

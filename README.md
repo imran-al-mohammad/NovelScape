@@ -66,6 +66,7 @@ The Worker does not need to be changed for this.
 Do step 7 on every device you read on. When the day's pictures are used up, the site says when more are available and shows simple sketches until then. The allowance starts again at 00:00 UTC.
 
 **If a picture is wrong**
+- **Cast > Edit > Other names and nicknames**: add one name per line so dialogue tags using those names identify the same person. Clear introductions such as “Robert, also known as Bob” are learned automatically. If two people share an alias, dialogue stays unattributed until it is clarified.
 - **Cast > Edit > Appearance**: say what the person looks like. The portrait is redrawn, and later panels follow it.
 - **Change picture**, under any panel: say what it should show.
 
@@ -79,13 +80,15 @@ Do step 7 on every device you read on. When the day's pictures are used up, the 
 - **Check with Cloudflare** is optional. It looks only for wrong pronouns and unclear sentences, which Harper cannot judge. The text of the novel is sent to your Worker and uses the allowance shared with pictures. NovelScape shows an approximate cost first. Deploy the current `cloudflare/worker.js` once to use the shorter instructions.
 - Every change waits for your review. The original imported file stays unchanged.
 
-## Add more chapters
+## Add a series or more chapters
 
-In the library, press **Add chapters** on the book and choose a file that holds the new ones. Your place, corrections and pictures stay as they are.
+Choose several files together when adding a novel to keep the volumes in one series entry. Each volume keeps a label, and the volumes share one cast and the same character portraits and panel references. Volume files are ordered by name, with numbers sorted naturally.
+
+In the library, press **Add chapters** on a book or series to add a file later. Your place, corrections and pictures stay as they are.
 
 - Chapters are put in order by number. When the numbers start again, as in a second volume, they go at the end.
 - A chapter that is already there word for word is skipped. If the text differs, the site asks which one to use.
-- **Choose a file** always makes a separate book.
+- Choosing one file makes a separate book.
 
 ## Install it
 

@@ -408,10 +408,18 @@ function nsCast_(paras, known) {
     p.segs.forEach(function (s) { if (s.q) scan(s.x.slice(1), false); });
     p.x.replace(/(?:^|[^\p{L}])(\p{Ll}{3,})(?!\p{L})/gu, function (m, w) { lower[w] = (lower[w] || 0) + 1; return m; });
   });
+  var remembered = Object.create(null);
+  Array.from(new Set(Object.keys(known).map(function (n) { return known[n]; }).filter(Boolean))).forEach(function (c) {
+    [c.name].concat(c.aliases || []).forEach(function (n) {
+      var key = n.toLocaleLowerCase(); if (remembered[key]) return; remembered[key] = 1;
+      var re = new RegExp('(?<![\\p{L}])' + nsEsc_(n) + '(?![\\p{L}])', 'giu');
+      if (paras.some(function (p) { return re.test(p.x); })) add(n, { n: 1, mid: 1, sp: 0, subj: 0, place: 0, voc: 0 });
+    });
+  });
 
   var names = Object.keys(C).filter(function (n) {
     var c = C[n], one = !/\s/.test(n);
-    if (known[n]) return true;
+    if (known[n] || known[n.toLocaleLowerCase()]) return true;
     if (one && lower[n.toLowerCase()] > Math.max(1, c.mid)) return false;
     if (titleRe.test(n)) return c.n >= 2 || c.sp > 0;
     if (c.sp && c.n >= 2) return !(c.place > c.n * 0.6 && c.sp < 2);
@@ -478,6 +486,56 @@ function nsNameSex_(n) {
   if (NS_FEMALE_TITLE.test(n)) return 'f'; if (NS_MALE_TITLE.test(n)) return 'm';
   var f = ' ' + n.split(' ')[0].toLowerCase() + ' ';
   return NS_FEM_NAMES.indexOf(f) >= 0 ? 'f' : NS_MASC_NAMES.indexOf(f) >= 0 ? 'm' : '';
+}
+
+/** Add only nicknames introduced by an explicit naming phrase in the source. */
+function nsNicknames_(text, cast) {
+  cast.forEach(function (c) {
+    var names = [c.name].concat(c.aliases || []).filter(Boolean).sort(function (a, b) { return b.length - a.length; });
+    if (!names.length) return;
+    var re = new RegExp("(?<![\\p{L}])(?:" + names.map(nsEsc_).join('|') + ")\\s*(?:,?\\s*(?:also\\s+known\\s+as|known\\s+as|called|nicknamed|aka)\\s+|\\(\\s*(?:known\\s+as|called|nicknamed)\\s+)[“‘\\u0022']?([\\p{Lu}][\\p{L}\\p{M}\\d._’-]*(?:\\s+[\\p{Lu}][\\p{L}\\p{M}\\d._’-]*)?)[”’\\u0022']?", 'gu');
+    var m;
+    while ((m = re.exec(text))) {
+      var alias = m[1].replace(/[.,;:!?]+$/, '').trim();
+      if (alias && !NS_STOP[alias] && !names.some(function (n) { return n.toLowerCase() === alias.toLowerCase(); }) && c.aliases.indexOf(alias) < 0) c.aliases.push(alias);
+    }
+  });
+}
+
+/** Apply edited aliases to existing dialogue boxes when their tag names a speaker. */
+function nsApplyAliases_(novel, edited, merged, removed) {
+  var owners = Object.create(null);
+  function root(i) { var n = 0; while (merged && merged[i] != null && n++ < 20) i = merged[i]; return i; }
+  novel.characters.forEach(function (c, i) {
+    [c.name].concat(c.aliases || [], edited && edited[i] || []).filter(Boolean).forEach(function (a) {
+      var key = a.trim().toLocaleLowerCase();
+      if (!key) return;
+      var who = root(i);
+      if (owners[key] == null) owners[key] = who;
+      else if (owners[key] !== who) owners[key] = -1;
+    });
+  });
+  (removed || []).forEach(function (a) { var key = a.trim().toLocaleLowerCase(); if (key && owners[key] == null) owners[key] = -1; });
+  var keys = Object.keys(owners).sort(function (a, b) { return b.length - a.length; });
+  if (!keys.length) return novel;
+  novel.chapters.forEach(function (ch) { ch.blocks.forEach(function (b) {
+    if (b.t !== 'd') return;
+    var tag = (b.s || []).filter(function (s) { return s[0] === 'n'; }).map(function (s) { return s[1]; }).join(' ');
+    if (!tag) return;
+    var hits = keys.filter(function (k) {
+      var n = nsEsc_(k), before = '(?<![\\p{L}])' + n + '(?:,[^,]{2,40},)?\\s+(?:\\p{L}+ly\\s+|then\\s+|had\\s+)?(?:' + NS_SPEECH + ')(?![\\p{L}])', after = '(?<![\\p{L}])(?:' + NS_SPEECH + ')\\s+(?:\\p{L}+ly\\s+)?' + n + '(?![\\p{L}])';
+      return new RegExp('(?:' + before + '|' + after + ')', 'iu').test(tag);
+    }).map(function (k) { return owners[k]; }).filter(function (i, n, a) { return a.indexOf(i) === n; });
+    if (hits.length === 1 && hits[0] >= 0) { b.c = hits[0]; b.k = 0.98; }
+    else if (hits.length) { b.c = null; b.k = 0; }
+  }); });
+  if (novel.stats) {
+    var dialogue = 0, tagged = 0, unknown = 0;
+    novel.characters.forEach(function (c) { c.lines = 0; });
+    novel.chapters.forEach(function (ch) { ch.blocks.forEach(function (b) { if (b.t !== 'd') return; dialogue++; if (b.c == null || !novel.characters[b.c]) unknown++; else { novel.characters[b.c].lines++; if (b.k > 0.65) tagged++; } }); });
+    novel.stats.dialogue = dialogue; novel.stats.tagged = tagged; novel.stats.unknown = unknown;
+  }
+  return novel;
 }
 
 /* ---------- description -> portrait traits ---------- */
@@ -580,8 +638,24 @@ function parseNovel_(text, hints) {
   var real = flat.filter(function (p) { return !p.br && !p.minor; });
   // People already met in earlier chapters of the same book (see nsAddChapters_).
   var known = Object.create(null);
-  (hints.cast || []).forEach(function (c) { if (!c.role) [c.name].concat(c.aliases).forEach(function (n) { known[n] = c; }); });
-  var cast = nsCast_(real, known);
+  (hints.cast || []).forEach(function (c) { if (!c.role) [c.name].concat(c.aliases || []).forEach(function (n) { if (known[n] == null) known[n] = c; if (known[n.toLocaleLowerCase()] == null) known[n.toLocaleLowerCase()] = c; }); });
+  var cast = nsCast_(real, known), byPrior = new Map(), unified = [];
+  cast.forEach(function (c) {
+    var prior = Array.from(new Set([c.name].concat(c.aliases).map(function (n) { return known[n] || known[n.toLocaleLowerCase()]; }).filter(Boolean)));
+    var target = prior.length === 1 && byPrior.get(prior[0]);
+    if (target) {
+      [c.name].concat(c.aliases).forEach(function (n) { if (n && target.aliases.indexOf(n) < 0) target.aliases.push(n); });
+      target.name = prior[0].name; target.mentions += c.mentions; target.sp += c.sp;
+    } else {
+      target = c; unified.push(c); if (prior.length === 1) byPrior.set(prior[0], target);
+    }
+    if (prior.length === 1) {
+      target.name = prior[0].name;
+      [prior[0].name].concat(prior[0].aliases || []).forEach(function (n) { if (n && n !== target.name && target.aliases.indexOf(n) < 0) target.aliases.push(n); });
+    }
+  });
+  cast = unified;
+  nsNicknames_(text, cast);
 
   var narrI = 0, narrLen = 0;
   real.forEach(function (p) { p.segs.forEach(function (s) { if (!s.q) { narrLen += s.x.length; narrI += (s.x.match(/\b(?:I|my|me)\b/g) || []).length; } }); });
@@ -589,21 +663,23 @@ function parseNovel_(text, hints) {
   if (firstPerson) cast.push({ name: 'Narrator', aliases: [], narrator: true, mentions: narrI, sp: 0 });
   cast.forEach(function (c, i) { c.i = i; c.lines = 0; c.he = 0; c.she = 0; c.sents = []; });
 
-  var alias = {}, list = [];
-  cast.forEach(function (c) { c.aliases.forEach(function (a) { alias[a] = c.i; list.push(a); }); if (c.role) { alias['the ' + c.role] = c.i; } });
+  var alias = Object.create(null), list = [];
+  function addAlias(a, i) { var key = a.toLocaleLowerCase(); if (alias[key] == null) alias[key] = i; else if (alias[key] !== i) alias[key] = -1; list.push(a); }
+  cast.forEach(function (c) { [c.name].concat(c.aliases).forEach(function (a) { addAlias(a, c.i); }); if (c.role) addAlias('the ' + c.role, c.i); });
   list.sort(function (a, b) { return b.length - a.length; });
   var roleList = cast.filter(function (c) { return c.role; }).map(function (c) { return c.role; }).sort(function (a, b) { return b.length - a.length; });
   var NAME = list.length ? '(?:' + list.map(function (a) { return nsEsc_(a).replace(/\\\. /, '\\.?\\s'); }).join('|') + ')' : '(?!)';
   var ROLE = roleList.length ? '[Tt]he (?:' + roleList.join('|') + ')' : '(?!)';
-  var nameRe = new RegExp("(?<![\\p{L}])(" + NAME + '|' + ROLE + ")(?![\\p{L}])", 'gu');
+  var nameRe = new RegExp("(?<![\\p{L}])(" + NAME + '|' + ROLE + ")(?![\\p{L}])", 'giu');
   var SUBJ = '(' + NAME + '|' + ROLE + '|[Hh]e|[Ss]he|I)';
-  var tagA = new RegExp('(?<![\\p{L}])(?:' + NS_SPEECH + ')\\s+(?:\\p{L}+ly\\s+)?' + SUBJ + '(?![\\p{L}])', 'u');
-  var tagB = new RegExp('(?<![\\p{L}])' + SUBJ + '(?:,[^,]{2,40},)?\\s+(?:\\p{L}+ly\\s+|then\\s+|had\\s+)?(?:' + NS_SPEECH + ')(?![\\p{L}])', 'u');
-  var lead = new RegExp('^[\\s¦,.—–-]*(?:(?:Then|And|But|As|When|At last|Finally|Slowly|Suddenly),?\\s+)?' + SUBJ + "(?![\\p{L}])(?!['’]s)", 'u');
+  var tagA = new RegExp('(?<![\\p{L}])(?:' + NS_SPEECH + ')\\s+(?:\\p{L}+ly\\s+)?' + SUBJ + '(?![\\p{L}])', 'iu');
+  var tagB = new RegExp('(?<![\\p{L}])' + SUBJ + '(?:,[^,]{2,40},)?\\s+(?:\\p{L}+ly\\s+|then\\s+|had\\s+)?(?:' + NS_SPEECH + ')(?![\\p{L}])', 'iu');
+  var lead = new RegExp('^[\\s¦,.—–-]*(?:(?:Then|And|But|As|When|At last|Finally|Slowly|Suddenly),?\\s+)?' + SUBJ + "(?![\\p{L}])(?!['’]s)", 'iu');
   function idOf(s) {
     s = s.replace(/^The /, 'the ').replace(/\s+/g, ' ');
-    if (s in alias) return alias[s];
-    var t = s.replace(/^(\p{L}+) /u, '$1. '); return t in alias ? alias[t] : null;
+    var key = s.toLocaleLowerCase();
+    if (key in alias) return alias[key] < 0 ? null : alias[key];
+    var t = s.replace(/^(\p{L}+) /u, '$1. ').toLocaleLowerCase(); return t in alias && alias[t] >= 0 ? alias[t] : null;
   }
 
   // Pass 1: gender and look
@@ -647,46 +723,46 @@ function parseNovel_(text, hints) {
 
   // Pass 2: attribution and blocks
   var chapters = st.chapters.map(function (c, i) { return { i: i, title: c.title, part: c.part || '', blocks: [] }; });
-  var recent = [], turn = [], sinceD = 99, lastCi = -1, voc = null, lastD = null, unk = 0, tagged = 0, dcount = 0;
-  function mention(id) { var k = recent.indexOf(id); if (k >= 0) recent.splice(k, 1); recent.unshift(id); if (recent.length > 8) recent.pop(); }
-  function pron(w, adj) {
+  var sinceD = 99, lastCi = -1, voc = null, lastD = null, unk = 0, tagged = 0, dcount = 0;
+  function pron(w) {
     if (w === 'I') return firstPerson ? cast.length - 1 : null;
     var g = /^he$/i.test(w) ? 'm' : 'f';
-    function ok(i) { return cast[i].gender === g || (cast[i].gender === 'n' && !cast[i].narrator); }
-    if (adj && turn.length > 1 && ok(turn[1]) && ok(turn[0])) return turn[1];
-    for (var i = 0; i < recent.length; i++) if (cast[recent[i]].gender === g) return recent[i];
-    for (i = 0; i < recent.length; i++) if (ok(recent[i])) return recent[i];
-    return null;
+    // A pronoun is not enough to choose between two people of the same gender.
+    // Recent mention and turn order are weak evidence in novels with ensemble casts.
+    var candidate = null;
+    for (var i = 0; i < cast.length; i++) {
+      if (cast[i].gender !== g) continue;
+      if (candidate != null) return null;
+      candidate = i;
+    }
+    return candidate;
   }
-  function who(w, adj) { return /^(?:he|she|I)$/i.test(w) ? pron(w, adj) : idOf(w); }
+  function who(w) { return /^(?:he|she|I)$/i.test(w) ? pron(w) : idOf(w); }
   function mentions(x) { var m, out = []; nameRe.lastIndex = 0; while ((m = nameRe.exec(x))) { var id = idOf(m[1]); if (id != null) out.push(id); } return out; }
 
   flat.forEach(function (p) {
     var B = chapters[p.ci].blocks;
-    if (p.ci !== lastCi) { recent = []; turn = []; sinceD = 99; voc = null; lastCi = p.ci; }
-    if (p.br) { B.push({ t: 'b' }); turn = []; sinceD = 99; voc = null; return; }
+    if (p.ci !== lastCi) { sinceD = 99; voc = null; lastD = null; lastCi = p.ci; }
+    if (p.br) { B.push({ t: 'b' }); sinceD = 99; voc = null; lastD = null; return; }
     if (p.minor) { B.push({ t: 'h', x: p.x }); return; }
     var S = p.segs, dia = S.some(function (s) { return s.q; });
-    if (!dia) { mentions(p.x).forEach(mention); B.push({ t: 'p', x: p.x }); sinceD++; return; }
+    if (!dia) { B.push({ t: 'p', x: p.x }); sinceD++; return; }
 
-    var c = null, conf = 0, adj = sinceD === 0, m, n;
+    var c = null, conf = 0, m, n;
     for (n = 0; n < S.length && c == null; n++) if (!S[n].q) {
       var near = n && S[n - 1].q ? nsSentences_(S[n].x)[0] || '' : S[n].x.slice(-90);
       if ((m = tagA.exec(near) || tagB.exec(near))) {
-        // names met earlier in the paragraph help a pronoun resolve
-        if (/^(?:he|she)$/i.test(m[1])) for (var z = 0; z <= n; z++) if (!S[z].q) mentions(z === n ? S[z].x.slice(0, S[z].x.indexOf(near) + m.index) : S[z].x).forEach(mention);
-        c = who(m[1], adj); conf = /^(?:he|she)$/i.test(m[1]) ? 0.75 : 0.98;
+        c = who(m[1]); conf = /^(?:he|she)$/i.test(m[1]) ? 0.75 : 0.98;
       }
     }
     if (c == null) for (n = 0; n < S.length && c == null; n++) if (!S[n].q) { // action beat
       var ss = nsSentences_(S[n].x), f = n ? ss[0] : ss[ss.length - 1] || '';
-      if ((m = lead.exec(f || ''))) { c = who(m[1], adj); conf = 0.7; }
+      if ((m = lead.exec(f || ''))) { c = who(m[1]); conf = 0.7; }
       if (c == null && !n) { var mm = mentions(S[0].x); if (mm.length) { c = mm[0]; conf = 0.6; } }
     }
     if (c == null && p.cont && lastD) { c = lastD.c; conf = 0.9; }
-    if (c == null && voc != null && sinceD < 1 && voc !== turn[0]) { c = voc; conf = 0.6; }
-    if (c == null && sinceD <= 1 && turn.length > 1) { c = turn[1]; conf = 0.55; }
-    if (c == null && sinceD <= 1 && turn.length === 1 && recent.length) { var o = recent.filter(function (r) { return r !== turn[0]; }); if (o.length) { c = o[0]; conf = 0.4; } }
+    if (c == null && voc != null && sinceD < 1 && (!lastD || voc !== lastD.c)) { c = voc; conf = 0.6; }
+    // Turn order alone cannot establish who spoke, even in adjacent paragraphs.
     dcount++; if (c == null) unk++; else if (conf > 0.65) tagged++;
 
     // Emit: tags stay inside the box, longer narration becomes prose.
@@ -705,10 +781,9 @@ function parseNovel_(text, hints) {
       var rest = parts.join('').trim();
       if (rest) { B.push({ t: 'p', x: rest }); box = null; }
     });
-    S.forEach(function (s) { if (!s.q) mentions(s.x).forEach(mention); });
     voc = null;
     S.forEach(function (s) { if (!s.q) return; var v = mentions(s.x).filter(function (id) { return id !== c && cast[id].aliases.some(function (a) { return new RegExp('(?:^[“‘"«]?|,\\s)' + nsEsc_(a) + '[,.!?”’]', 'u').test(s.x); }); }); if (v.length) voc = v[0]; });
-    if (c != null) { cast[c].lines++; mention(c); if (turn[0] !== c) turn.unshift(c); turn = turn.slice(0, 2); }
+    if (c != null) cast[c].lines++;
     lastD = { c: c }; sinceD = 0;
   });
 
@@ -777,7 +852,7 @@ function parseNovel_(text, hints) {
   chars.forEach(function (c, i) { remap[c.i] = i; });
   chapters.forEach(function (c) { c.blocks.forEach(function (b) { if (b.t === 'd') { b.c = b.c == null ? null : remap[b.c]; b.k = Math.round(b.k * 100) / 100; } if (b.g) { b.g.a = b.g.a == null ? null : remap[b.g.a]; b.g.b = b.g.b == null ? null : remap[b.g.b]; } }); });
   var words = 0; flat.forEach(function (p) { words += p.x.split(/\s+/).length; });
-  return {
+  var result = {
     v: 1,
     meta: { title: st.meta.title.slice(0, 200), author: (st.meta.author || '').slice(0, 120), words: words, firstPerson: firstPerson },
     credits: st.credits,
@@ -787,6 +862,8 @@ function parseNovel_(text, hints) {
     }),
     stats: { dialogue: dcount, tagged: tagged, unknown: unk, scenes: sc, panels: panels }
   };
+  nsApplyAliases_(result, {});
+  return result;
 }
 /* ---------- more chapters for a book that is already in the library ---------- */
 
@@ -822,7 +899,7 @@ function nsAddChapters_(old, more, clash) {
   var fresh = [], res = { added: 0, replaced: 0, same: 0, clash: [] };
   more.chapters.forEach(function (c) {
     var no = nsChapNo_(c.title), key = nsKey_(c.title), text = nsChapText_(c);
-    var hits = list.filter(function (e) { return e.was != null && (no && e.no ? no.n === e.no.n && (!no.sub || !e.no.sub || no.sub === e.no.sub) : !no && !e.no && key === e.key && (!c.part || !e.c.part || c.part === e.c.part)); });
+    var hits = list.filter(function (e) { return e.was != null && (no && e.no ? no.n === e.no.n && (!no.sub || !e.no.sub || no.sub === e.no.sub) && (!c.part || !e.c.part || c.part === e.c.part) : !no && !e.no && key === e.key && (!c.part || !e.c.part || c.part === e.c.part)); });
     if (no && list.some(function (e) { return e.was != null && e.no && e.no.n === no.n; })) overlap = true;
     if (hits.some(function (e) { return nsChapText_(e.c) === text; })) { res.same++; return; }
     if (hits.length) {
@@ -890,4 +967,4 @@ function nsEnv_(t) {
   return { set: best, wx: /\b(?:rain|raining|downpour|storm)\b/i.test(t) ? 'rain' : /\b(?:snow|snowing|blizzard)\b/i.test(t) ? 'snow' : /\b(?:fog|mist|smoke)\b/i.test(t) ? 'fog' : '', night: /\b(?:night|moon|moonlight|midnight|dark|darkness|lantern|torch(?:es)?|stars)\b/i.test(t) };
 }
 
-if (typeof module !== 'undefined') module.exports = { parseNovel_, nsAddChapters_, nsTraits_, nsHtmlToText_, nsDocxToText_, nsDecode_, nsHeading_ };
+if (typeof module !== 'undefined') module.exports = { parseNovel_, nsAddChapters_, nsApplyAliases_, nsTraits_, nsHtmlToText_, nsDocxToText_, nsDecode_, nsHeading_ };
